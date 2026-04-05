@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="default"/>
+  <title>나의 학습 플래너</title>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body { background:#FAF8F4; -webkit-tap-highlight-color:transparent; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="importmap">
+  {
+    "imports": {
+      "react":     "https://esm.sh/react@18",
+      "react-dom/client": "https://esm.sh/react-dom@18/client",
+      "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js":      "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js",
+      "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js": "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js"
+    }
+  }
+  </script>
+  <script type="module">
+    import { createElement as h, useState, useEffect, useRef } from "react";
+    import { createRoot } from "react-dom/client";
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+    import { getDatabase, ref, onValue, set } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDxtid1breUUIvkgvCJ657v37BxOhgI5vM",
+      authDomain: "study-planer-ceb78.firebaseapp.com",
+      databaseURL: "https://study-planer-ceb78-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "study-planer-ceb78",
+      storageBucket: "study-planer-ceb78.firebasestorage.app",
+      messagingSenderId: "459593310362",
+      appId: "1:459593310362:web:c92fa2c62468798fb0ff23"
+    };
+    const firebaseApp = initializeApp(firebaseConfig);
+    const db = getDatabase(firebaseApp);
+
+    const SUBJECTS = [
+      { name:"수학",   emoji:"📐", color:"#E8A598", bg:"#FDF0EE" },
+      { name:"영어",   emoji:"📖", color:"#89B4A8", bg:"#EEF5F3" },
+      { name:"책읽기", emoji:"📚", color:"#C4A882", bg:"#F8F3EC" },
+      { name:"기타",   emoji:"📌", color:"#B4A898", bg:"#F4F1EE" },
+    ];
+    const WEEK_DAYS   = ["월","화","수","목","금","토","일"];
+    const MONTH_NAMES = ["1월","2월","3월","4월","5월","6월","7월","8월","9월","10월","11월","12월"];
+    const DEFAULT_TASKS = [
+      { id:1, subject:"기타",   text:"가방 / 외투 정리하기",          done:false },
+      { id:2, subject:"수학",   text:"수학 문제 풀기",                 done:false },
+      { id:3, subject:"수학",   text:"수학 동영상 시청",               done:false },
+      { id:4, subject:"영어",   text:"영어 동영상 시청",               done:false },
+      { id:5, subject:"영어",   text:"영어 단어 암기",                 done:false },
+      { id:6, subject:"기타",   text:"내일 학교 갈 준비 (옷, 준비물)", done:false },
+      { id:7, subject:"기타",   text:"화목한큐티 (화·목요일)",         done:false },
+      { id:8, subject:"책읽기", text:"책 읽기",                        done:false },
+    ];
+    function toDateKey(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+
+    function App(){
+      const [tasks,setTasks]           = useState(DEFAULT_TASKS);
+      const [history,setHistory]       = useState({});
+      const [filter,setFilter]         = useState("전체");
+      const [newText,setNewText]       = useState("");
+      const [newSub,setNewSub]         = useState("수학");
+      const [showAdd,setShowAdd]       = useState(false);
+      const [mounted,setMounted]       = useState(false);
+      const [popId,setPopId]           = useState(null);
+      const [sync,setSync]             = useState("connecting");
+      const [tab,setTab]               = useState("today");
+      const [viewDate,setViewDate]     = useState(new Date());
+      const skipRef = useRef(false);
+      const todayKey = toDateKey(new Date());
+
+      useEffect(()=>{
+        setMounted(true);
+        const u1 = onValue(ref(db,"tasks"), snap=>{ if(skipRef.current){skipRef.current=false;return;} const v=snap.val(); if(v)setTasks(v); setSync("synced"); });
+        const u2 = onValue(ref(db,"history"), snap=>{ const v=snap.val(); if(v)setHistory(v); });
+        return ()=>{ u1(); u2(); };
+      },[]);
+
+      const save = async(nt)=>{
+        setSync("saving"); skipRef.current=true;
+        try{
+          await set(ref(db,"tasks"),nt);
+          const p=Math.round((nt.filter(t=>t.done).length/nt.length)*100);
+          const nh={...history,[todayKey]:p};
+          setHistory(nh);
+          await set(ref(db,"history"),nh);
+          setSync("synced");
+        }catch(e){ setSync("error"); }
+      };
+      const upd  = t=>{ setTasks(t); save(t); };
+      const tog  = id=>{ const nt=tasks.map(t=>{ if(t.id!==id)return t; if(!t.done){setPopId(id);setTimeout(()=>setPopId(null),700);} return{...t,done:!t.done}; }); upd(nt); };
+      const add  = ()=>{ if(!newText.trim())return; upd([...tasks,{id:Date.now(),subject:newSub,text:newText,done:false}]); setNewText(""); setShowAdd(false); };
+      const del  = id=>upd(tasks.filter(t=>t.id!==id));
+      const rst  = ()=>{ if(confirm("모든 체크를 초기화할까요?"))upd(tasks.map(t=>({...t,done:false}))); };
+
+      const filtered = filter==="전체"?tasks:tasks.filter(t=>t.subject===filter);
+      const done = tasks.filter(t=>t.done).length, total=tasks.length;
+      const pct  = total>0?Math.round((done/total)*100):0;
+      const ss   = SUBJECTS.map(s=>{ const tot=tasks.filter(t=>t.subject===s.name).length,dn=tasks.filter(t=>t.subject===s.name&&t.done).length; return{...s,total:tot,done:dn,pct:tot>0?Math.round((dn/tot)*100):0}; });
+
+      // week
+      const gwd=(base)=>{ const d=new Date(base),dy=d.getDay(),df=dy===0?-6:1-dy; d.setDate(d.getDate()+df); return Array.from({length:7},(_,i)=>{ const x=new Date(d);x.setDate(d.getDate()+i);return x; }); };
+      const wd=gwd(viewDate);
+      const wl=`${wd[0].getMonth()+1}/${wd[0].getDate()} – ${wd[6].getMonth()+1}/${wd[6].getDate()}`;
+      const cw=(dir)=>{ const d=new Date(viewDate);d.setDate(d.getDate()+dir*7);setViewDate(d); };
+      // month
+      const yr=viewDate.getFullYear(),mo=viewDate.getMonth();
+      const fd=new Date(yr,mo,1).getDay(),fo=fd===0?6:fd-1,dim=new Date(yr,mo+1,0).getDate();
+      const cm=(dir)=>{ const d=new Date(viewDate);d.setMonth(d.getMonth()+dir);setViewDate(d); };
+
+      const today0=new Date().getDay(),atd=today0===0?6:today0-1;
+      const pc=(p)=>p>=80?"#5E9A8A":p>=50?"#C4A882":p>0?"#E8A598":"#EDE8E0";
+      const pb=(p)=>p>=80?"#EEF5F3":p>=50?"#F8F3EC":p>0?"#FDF0EE":"transparent";
+      const sl=sync==="connecting"?"🔄 연결 중…":sync==="saving"?"⟳ 저장 중…":sync==="synced"?"🟢 실시간 공유 중":"⚠️ 연결 오류";
+      const sc=sync==="synced"?"#5E9A8A":sync==="error"?"#E8A598":"#C4A882";
+
+      const e=(tag,props,...kids)=>h(tag,props,...kids);
+      const C=2*Math.PI*52;
+
+      return e("div",{style:{minHeight:"100vh",background:"#FAF8F4",fontFamily:"'Gowun Dodum',sans-serif",maxWidth:480,margin:"0 auto",paddingBottom:60}},
+        e("style",null,`
+          @import url('https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Black+Han+Sans&display=swap');
+          *{box-sizing:border-box;margin:0;padding:0;}
+          .cb{width:26px;height:26px;border-radius:8px;border:2px solid #ccc;background:white;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .2s;flex-shrink:0;}
+          .cb.on{background:#5E9A8A;border-color:#5E9A8A;}
+          .cb:hover{border-color:#5E9A8A;}
+          .tr{transition:all .25s ease;}
+          .tr:hover{transform:translateX(3px);}
+          .fc{transition:all .15s;cursor:pointer;}
+          .fc:hover{opacity:.8;}
+          .pop{animation:pop .6s ease;}
+          @keyframes pop{0%{transform:scale(1)}40%{transform:scale(1.18)}70%{transform:scale(.95)}100%{transform:scale(1)}}
+          .rf{transition:stroke-dashoffset 1s cubic-bezier(.34,1.56,.64,1);}
+          .bf{transition:width .8s cubic-bezier(.34,1.56,.64,1);}
+          input:focus,select:focus{outline:2px solid #89B4A8;outline-offset:2px;}
+          button{font-family:inherit;}
+        `),
+
+        // header
+        e("header",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start",padding:"24px 24px 12px"}},
+          e("div",null,e("div",{style:{fontSize:13,color:"#A09585",marginBottom:4}},"오늘도 한 걸음씩 👣"),e("h1",{style:{fontFamily:"'Black Han Sans',sans-serif",fontSize:24,color:"#3D3530",letterSpacing:"-0.5px"}},"나의 학습 플래너")),
+          e("div",{style:{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:6}},
+            e("div",{style:{background:"#EDE8E0",borderRadius:20,padding:"6px 12px",fontSize:12,color:"#7A6F65"}},new Date().toLocaleDateString("ko-KR",{month:"long",day:"numeric",weekday:"short"})),
+            e("div",{style:{fontSize:11,color:sc,background:"#EEF5F3",borderRadius:20,padding:"4px 10px",fontWeight:600}},sl)
+          )
+        ),
+
+        // banner
+        e("div",{style:{display:"flex",alignItems:"center",gap:12,margin:"0 16px 12px",background:"linear-gradient(135deg,#EEF5F3,#FDF0EE)",border:"1.5px solid #D8EDE9",borderRadius:16,padding:"12px 16px"}},
+          e("span",{style:{fontSize:26}},"👨‍👩‍👧"),
+          e("div",null,e("div",{style:{fontSize:13,fontWeight:700,color:"#3D3530",marginBottom:2}},"엄마랑 함께 보는 체크리스트"),e("div",{style:{fontSize:11,color:"#89B4A8"}},"Firebase 실시간 연동 · 체크하면 즉시 반영돼요"))
+        ),
+
+        // tabs
+        e("div",{style:{display:"flex",gap:6,padding:"0 16px 14px"}},
+          ...["today","week","month"].map((k,i)=>e("button",{key:k,onClick:()=>{setTab(k);setViewDate(new Date());},style:{flex:1,padding:"9px 0",borderRadius:12,fontSize:13,cursor:"pointer",border:"none",background:tab===k?"white":"transparent",color:tab===k?"#3D3530":"#A09585",boxShadow:tab===k?"0 2px 8px rgba(0,0,0,0.08)":"none",fontWeight:tab===k?700:400}},["📋 오늘","📅 주간","🗓 월간"][i]))
+        ),
+
+        // ── 오늘 탭 ──
+        tab==="today" && e("div",null,
+          e("section",{style:{display:"flex",alignItems:"center",gap:20,background:"white",margin:"0 16px 16px",borderRadius:20,padding:"20px 20px 18px",boxShadow:"0 2px 12px rgba(0,0,0,.05)"}},
+            e("div",{style:{display:"flex",flexDirection:"column",alignItems:"center",flexShrink:0,gap:4}},
+              e("svg",{width:130,height:130,viewBox:"0 0 130 130"},
+                e("circle",{cx:65,cy:65,r:52,fill:"none",stroke:"#EDE8E0",strokeWidth:12}),
+                e("circle",{cx:65,cy:65,r:52,fill:"none",stroke:pct>=80?"#5E9A8A":pct>=50?"#C4A882":"#E8A598",strokeWidth:12,strokeLinecap:"round",strokeDasharray:`${C}`,strokeDashoffset:mounted?`${C*(1-pct/100)}`:`${C}`,transform:"rotate(-90 65 65)",className:"rf"}),
+                e("text",{x:65,y:60,textAnchor:"middle",fill:"#3D3530",style:{fontFamily:"'Black Han Sans',sans-serif",fontSize:28}},`${pct}%`),
+                e("text",{x:65,y:78,textAnchor:"middle",fill:"#A09585",fontSize:"11",style:{fontFamily:"'Gowun Dodum',sans-serif"}},"오늘 달성률")
+              ),
+              e("div",{style:{fontSize:11,color:"#A09585"}},`${done}/${total} 완료`),
+              e("button",{onClick:rst,style:{marginTop:4,background:"none",border:"1px solid #EDE8E0",borderRadius:20,padding:"3px 12px",fontSize:11,color:"#B0A898",cursor:"pointer"}},"↺ 초기화")
+            ),
+            e("div",{style:{flex:1,minWidth:0}},
+              e("div",{style:{fontSize:12,color:"#A09585",marginBottom:10}},"이번 주 현황"),
+              e("div",{style:{display:"flex",gap:6,alignItems:"flex-end",height:70}},
+                ...wd.map((date,i)=>{const dk=toDateKey(date),isT=dk===todayKey,hv=history[dk]??(isT?pct:0);return e("div",{key:i,style:{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:4,height:"100%"}},e("div",{style:{flex:1,width:"100%",background:"#EDE8E0",borderRadius:6,display:"flex",alignItems:"flex-end",overflow:"hidden"}},e("div",{style:{width:"100%",borderRadius:6,minHeight:2,height:`${hv}%`,background:isT?"#5E9A8A":"#C4A882",transition:"height .8s cubic-bezier(.34,1.56,.64,1)"}})),e("div",{style:{fontSize:10,color:isT?"#5E9A8A":"#A09585",fontWeight:isT?700:400}},WEEK_DAYS[i]));})
+              )
+            )
+          ),
+          // 과목별
+          e("section",{style:{padding:"0 16px 16px"}},
+            e("div",{style:{fontFamily:"'Black Han Sans',sans-serif",fontSize:15,color:"#3D3530",marginBottom:12,letterSpacing:"-0.3px"}},"과목별 진도"),
+            e("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}},
+              ...ss.map(s=>e("div",{key:s.name,style:{borderRadius:14,padding:"12px 14px",background:s.bg}},
+                e("div",{style:{display:"flex",alignItems:"center",gap:6,marginBottom:8}},e("span",{style:{fontSize:15}},s.emoji),e("span",{style:{fontSize:13,fontWeight:700,flex:1,color:s.color}},s.name),e("span",{style:{fontSize:13,color:"#A09585",fontWeight:700}},`${s.pct}%`)),
+                e("div",{style:{height:6,background:"rgba(0,0,0,.08)",borderRadius:99,overflow:"hidden",marginBottom:6}},e("div",{className:"bf",style:{height:"100%",borderRadius:99,background:s.color,width:`${s.pct}%`}})),
+                e("div",{style:{fontSize:10,color:"#A09585"}},`${s.done}/${s.total} 완료`)
+              ))
+            )
+          ),
+          // 체크리스트
+          e("section",{style:{padding:"0 16px"}},
+            e("div",{style:{display:"flex",gap:6,flexWrap:"wrap",marginBottom:14}},
+              ...["전체",...SUBJECTS.map(s=>s.name)].map(f=>{const s=SUBJECTS.find(s=>s.name===f),act=filter===f;return e("div",{key:f,className:"fc",onClick:()=>setFilter(f),style:{borderRadius:20,padding:"5px 12px",fontSize:12,fontWeight:600,whiteSpace:"nowrap",background:act?(s?.color||"#3D3530"):"white",color:act?"white":"#7A6F65",border:`1.5px solid ${act?(s?.color||"#3D3530"):"#E8E2DA"}`}},`${s?.emoji||""} ${f}`);})
+            ),
+            e("div",{style:{display:"flex",flexDirection:"column",gap:8,marginBottom:16}},
+              filtered.length===0&&e("div",{style:{textAlign:"center",color:"#C0B8AE",fontSize:14,padding:"28px 0"}},"할 일이 없어요! 추가해볼까요? 🌿"),
+              ...filtered.map(task=>{const sub=SUBJECTS.find(s=>s.name===task.subject);return e("div",{key:task.id,className:`tr${popId===task.id?" pop":""}`,style:{display:"flex",alignItems:"center",gap:12,background:"white",borderRadius:14,padding:"12px 14px",boxShadow:"0 1px 6px rgba(0,0,0,.04)",opacity:task.done?.55:1}},
+                e("div",{className:`cb${task.done?" on":""}`,onClick:()=>tog(task.id)},task.done&&e("svg",{width:13,height:10,viewBox:"0 0 13 10"},e("path",{d:"M1 5L5 9L12 1",stroke:"white",strokeWidth:"2.2",strokeLinecap:"round",strokeLinejoin:"round",fill:"none"}))),
+                e("div",{style:{flex:1,minWidth:0}},
+                  e("div",{style:{display:"flex",gap:6,marginBottom:5}},e("span",{style:{fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:99,background:sub?.bg,color:sub?.color}},`${sub?.emoji} ${task.subject}`)),
+                  e("div",{style:{fontSize:14,lineHeight:1.4,wordBreak:"break-word",textDecoration:task.done?"line-through":"none",color:task.done?"#B0A898":"#3D3530"}},task.text)
+                ),
+                e("button",{onClick:()=>del(task.id),style:{background:"none",border:"none",color:"#D0C8BE",fontSize:13,cursor:"pointer",padding:"4px 6px",borderRadius:6,flexShrink:0}},"✕")
+              );})
+            ),
+            showAdd?e("div",{style:{background:"white",borderRadius:16,padding:16,boxShadow:"0 2px 12px rgba(0,0,0,.07)",display:"flex",flexDirection:"column",gap:10,marginBottom:16}},
+              e("select",{style:{background:"#FAF8F4",border:"1.5px solid #EDE8E0",borderRadius:10,padding:"8px 10px",fontSize:13,color:"#3D3530",fontFamily:"'Gowun Dodum',sans-serif",width:"100%"},value:newSub,onChange:ev=>setNewSub(ev.target.value)},
+                ...SUBJECTS.map(s=>e("option",{key:s.name},s.name))),
+              e("input",{style:{background:"#FAF8F4",border:"1.5px solid #EDE8E0",borderRadius:10,padding:"10px 14px",fontSize:14,color:"#3D3530",width:"100%",fontFamily:"'Gowun Dodum',sans-serif"},placeholder:"할 일을 입력하세요...",value:newText,onChange:ev=>setNewText(ev.target.value),onKeyDown:ev=>ev.key==="Enter"&&add(),autoFocus:true}),
+              e("div",{style:{display:"flex",gap:8}},
+                e("button",{onClick:add,style:{flex:1,padding:"10px 0",background:"#5E9A8A",border:"none",borderRadius:10,color:"white",fontWeight:700,fontSize:14,cursor:"pointer"}},"추가하기"),
+                e("button",{onClick:()=>setShowAdd(false),style:{padding:"10px 18px",background:"#EDE8E0",border:"none",borderRadius:10,color:"#7A6F65",fontWeight:600,fontSize:14,cursor:"pointer"}},"취소")
+              )
+            ):e("button",{onClick:()=>setShowAdd(true),style:{display:"block",width:"100%",padding:"13px 0",background:"white",border:"2px dashed #D9D4CC",borderRadius:14,color:"#B0A898",fontSize:22,cursor:"pointer",marginBottom:16}},"+"),
+            e("div",{style:{textAlign:"center",fontSize:13,color:"#A09585",padding:"20px 24px 10px",lineHeight:1.6}},pct>=80?"🎉 오늘 정말 잘했어요! 대단한 하루였습니다.":pct>=50?"💪 절반 이상 해냈어요! 조금만 더 힘내요.":"🌱 시작이 반이에요. 하나씩 해나가봐요!")
+          )
+        ),
+
+        // ── 주간 탭 ──
+        tab==="week" && e("section",{style:{padding:"0 16px"}},
+          e("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}},
+            e("button",{onClick:()=>cw(-1),style:{background:"white",border:"1.5px solid #EDE8E0",borderRadius:10,padding:"6px 14px",fontSize:18,color:"#7A6F65",cursor:"pointer"}},"‹"),
+            e("div",{style:{fontFamily:"'Black Han Sans',sans-serif",fontSize:16,color:"#3D3530"}},wl),
+            e("button",{onClick:()=>cw(1),style:{background:"white",border:"1.5px solid #EDE8E0",borderRadius:10,padding:"6px 14px",fontSize:18,color:"#7A6F65",cursor:"pointer"}},"›")
+          ),
+          e("div",{style:{background:"white",borderRadius:20,padding:"20px 16px",boxShadow:"0 2px 12px rgba(0,0,0,.05)",marginBottom:16}},
+            e("div",{style:{display:"flex",gap:8,alignItems:"flex-end",height:140}},
+              ...wd.map((date,i)=>{const dk=toDateKey(date),isT=dk===todayKey,hv=history[dk]??(isT?pct:0);return e("div",{key:i,style:{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:6,height:"100%"}},
+                e("div",{style:{fontSize:11,color:hv>0?pc(hv):"#ccc",fontWeight:700}},hv>0?`${hv}%`:""),
+                e("div",{style:{flex:1,width:"100%",background:"#EDE8E0",borderRadius:8,display:"flex",alignItems:"flex-end",overflow:"hidden"}},e("div",{style:{width:"100%",borderRadius:8,minHeight:2,height:`${hv}%`,background:isT?"#5E9A8A":pc(hv),transition:"height .8s cubic-bezier(.34,1.56,.64,1)"}})),
+                e("div",{style:{fontSize:11,color:isT?"#5E9A8A":"#A09585",fontWeight:isT?700:400}},WEEK_DAYS[i]),
+                e("div",{style:{fontSize:10,color:"#C0B8AE"}},`${date.getMonth()+1}/${date.getDate()}`)
+              );})
+            )
+          ),
+          e("div",{style:{fontFamily:"'Black Han Sans',sans-serif",fontSize:15,color:"#3D3530",marginBottom:12}},"이번 주 요약"),
+          e("div",{style:{display:"flex",flexDirection:"column",gap:8,marginBottom:16}},
+            ...wd.map((date,i)=>{const dk=toDateKey(date),isT=dk===todayKey,hv=history[dk]??(isT?pct:0),has=hv>0||isT;return e("div",{key:i,style:{display:"flex",alignItems:"center",gap:12,background:"white",borderRadius:14,padding:"12px 16px",boxShadow:"0 1px 6px rgba(0,0,0,.04)",border:isT?"1.5px solid #89B4A8":"1.5px solid transparent"}},
+              e("div",{style:{width:40,textAlign:"center"}},e("div",{style:{fontSize:13,fontWeight:700,color:isT?"#5E9A8A":"#A09585"}},WEEK_DAYS[i]),e("div",{style:{fontSize:11,color:"#C0B8AE"}},`${date.getDate()}일`)),
+              e("div",{style:{flex:1}},e("div",{style:{height:8,background:"#EDE8E0",borderRadius:99,overflow:"hidden"}},e("div",{style:{height:"100%",borderRadius:99,width:`${hv}%`,background:pc(hv),transition:"width .8s ease"}}))),
+              e("div",{style:{width:40,textAlign:"right",fontSize:14,fontWeight:700,color:has?pc(hv):"#D9D4CC"}},has?`${hv}%`:"–"),
+              isT&&e("div",{style:{fontSize:10,background:"#EEF5F3",color:"#5E9A8A",borderRadius:99,padding:"2px 8px",fontWeight:700}},"오늘")
+            );})
+          ),
+          e("div",{style:{background:"linear-gradient(135deg,#EEF5F3,#FDF0EE)",borderRadius:16,padding:"14px 20px",marginBottom:20}},
+            e("div",{style:{fontSize:12,color:"#A09585",marginBottom:4}},"주간 평균 달성률"),
+            e("div",{style:{fontSize:28,fontWeight:800,color:"#3D3530",fontFamily:"'Black Han Sans',sans-serif"}},(()=>{const v=wd.map(d=>history[toDateKey(d)]??0).filter(v=>v>0);return v.length?Math.round(v.reduce((a,b)=>a+b,0)/v.length):0;})(),"%")
+          )
+        ),
+
+        // ── 월간 탭 ──
+        tab==="month" && e("section",{style:{padding:"0 16px"}},
+          e("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}},
+            e("button",{onClick:()=>cm(-1),style:{background:"white",border:"1.5px solid #EDE8E0",borderRadius:10,padding:"6px 14px",fontSize:18,color:"#7A6F65",cursor:"pointer"}},"‹"),
+            e("div",{style:{fontFamily:"'Black Han Sans',sans-serif",fontSize:16,color:"#3D3530"}},`${yr}년 ${MONTH_NAMES[mo]}`),
+            e("button",{onClick:()=>cm(1),style:{background:"white",border:"1.5px solid #EDE8E0",borderRadius:10,padding:"6px 14px",fontSize:18,color:"#7A6F65",cursor:"pointer"}},"›")
+          ),
+          e("div",{style:{background:"white",borderRadius:20,padding:16,boxShadow:"0 2px 12px rgba(0,0,0,.05)",marginBottom:16}},
+            e("div",{style:{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:4,marginBottom:8}},
+              ...WEEK_DAYS.map(d=>e("div",{key:d,style:{textAlign:"center",fontSize:10,color:"#A09585",fontWeight:700,padding:"4px 0"}},d))),
+            e("div",{style:{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:4}},
+              ...Array.from({length:fo}).map((_,i)=>e("div",{key:`e${i}`})),
+              ...Array.from({length:dim}).map((_,i)=>{
+                const day=i+1,dk=`${yr}-${String(mo+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`,isT=dk===todayKey;
+                const hv=history[dk]??(isT?pct:null),isFut=new Date(yr,mo,day)>new Date();
+                return e("div",{key:day,style:{aspectRatio:"1",borderRadius:10,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",background:isT?"#5E9A8A":hv!==null&&!isFut?pb(hv):"transparent",border:isT?"2px solid #5E9A8A":"2px solid transparent"}},
+                  e("div",{style:{fontSize:12,fontWeight:isT?700:400,color:isT?"white":isFut?"#D9D4CC":"#3D3530"}},day),
+                  hv!==null&&!isFut&&!isT&&e("div",{style:{fontSize:9,color:pc(hv),fontWeight:700}},`${hv}%`),
+                  isT&&e("div",{style:{fontSize:9,color:"white",fontWeight:700}},`${hv??0}%`)
+                );
+              })
+            )
+          ),
+          e("div",{style:{display:"flex",gap:10,flexWrap:"wrap",marginBottom:16}},
+            ...[["#EEF5F3","#5E9A8A","80% 이상"],["#F8F3EC","#C4A882","50~79%"],["#FDF0EE","#E8A598","1~49%"]].map(([bg,c,lbl])=>e("div",{key:lbl,style:{display:"flex",alignItems:"center",gap:5}},e("div",{style:{width:14,height:14,borderRadius:4,background:bg,border:`1.5px solid ${c}`}}),e("span",{style:{fontSize:11,color:"#A09585"}},lbl)))
+          ),
+          e("div",{style:{fontFamily:"'Black Han Sans',sans-serif",fontSize:15,color:"#3D3530",marginBottom:12}},"월간 통계"),
+          e("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:20}},
+            ...(()=>{
+              const keys=Array.from({length:dim},(_,i)=>`${yr}-${String(mo+1).padStart(2,'0')}-${String(i+1).padStart(2,'0')}`);
+              const rec=keys.map(k=>history[k]).filter(v=>v!==undefined);
+              const perf=rec.filter(v=>v>=80).length,avg=rec.length?Math.round(rec.reduce((a,b)=>a+b,0)/rec.length):0;
+              return [{label:"기록일",val:`${rec.length}일`,icon:"📅"},{label:"월 평균",val:`${avg}%`,icon:"📊"},{label:"완벽한 날",val:`${perf}일`,icon:"🌟"},{label:"이달 목표",val:"30일",icon:"🎯"}]
+                .map(({label,val,icon})=>e("div",{key:label,style:{background:"white",borderRadius:14,padding:14,boxShadow:"0 1px 6px rgba(0,0,0,.04)",textAlign:"center"}},e("div",{style:{fontSize:20,marginBottom:4}},icon),e("div",{style:{fontSize:20,fontWeight:800,color:"#3D3530",fontFamily:"'Black Han Sans',sans-serif"}},val),e("div",{style:{fontSize:11,color:"#A09585",marginTop:2}},label)));
+            })()
+          )
+        )
+      );
+    }
+
+    createRoot(document.getElementById("root")).render(h(App));
+  </script>
+</body>
+</html>
